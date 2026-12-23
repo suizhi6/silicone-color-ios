@@ -1,0 +1,67 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Unzip & Build IPA
+        run: |
+          # 如果仓库里有 zip 压缩包，先自动解压到 src_tmp 目录
+          ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "发现压缩包: $ZIP_FILE，正在解压..."
+            mkdir -p src_tmp
+            unzip -q -o "$ZIP_FILE" -d src_tmp
+            SEARCH_DIR="src_tmp"
+          else
+            SEARCH_DIR="."
+          fi
+
+          # 自动查找 .xcworkspace 或 .xcodeproj 工程文件
+          PROJECT_PATH=$(find "$SEARCH_DIR" -maxdepth 4 \( -name "*.xcworkspace" -o -name "*.xcodeproj" \) | head -n 1)
+          if [ -z "$PROJECT_PATH" ]; then
+            echo "未找到 Xcode 工程文件！当前解压后的目录内容如下："
+            find "$SEARCH_DIR" -maxdepth 3
+            exit 1
+          fi
+          echo "找到工程: $PROJECT_PATH"
+
+          NAME=$(basename "$PROJECT_PATH" | sed -E 's/\.(xcworkspace|xcodeproj)$//')
+          if [[ "$PROJECT_PATH" == *.xcworkspace ]]; then
+            FLAG="-workspace"
+          else
+            FLAG="-project"
+          fi
+
+          # 无签名编译
+          xcodebuild $FLAG "$PROJECT_PATH" \
+            -scheme "$NAME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+          # 打包成 .ipa
+          mkdir -p Payload
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
+          cp -r "$APP_PATH" Payload/
+          zip -r "SiliconeColor-unsigned.ipa" Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SiliconeColor-IPA
+          path: SiliconeColor-unsigned.ipa
